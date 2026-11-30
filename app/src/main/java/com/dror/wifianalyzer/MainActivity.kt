@@ -287,11 +287,11 @@ class MainActivity : AppCompatActivity() {
             status.text = ""
             return
         }
-        val my = prefs.mySsid.ifEmpty { "not set" }
+        val my = prefs.mySsids.sorted().joinToString(", ").ifEmpty { "not set" }
         val t = scanner.resultsTimeMs
         val age = if (t > 0) ((System.currentTimeMillis() - t) / 1000).coerceAtLeast(0) else -1
         status.text = buildString {
-            append("My network: $my · ${scanner.networks.size} access points")
+            append("My networks: $my · ${scanner.networks.size} access points")
             if (age >= 0) append(" · updated ${if (age < 90) "$age s" else "${age / 60} min"} ago")
         }
     }
@@ -299,50 +299,61 @@ class MainActivity : AppCompatActivity() {
     // ---------------------------------------------------------------- my network
 
     private fun maybeAskSsid() {
-        if (prefs.mySsid.isNotEmpty() || prefs.askedSsid) return
+        if (prefs.mySsids.isNotEmpty() || prefs.askedSsid) return
         if (scanner.networks.none { it.ssid.isNotEmpty() }) return
         prefs.askedSsid = true
         showSsidPicker()
     }
 
+    /** Multi-select list of the networks around, with the user's current choice ticked. */
     private fun showSsidPicker() {
+        val current = prefs.mySsids
         val connected = scanner.currentLink()?.ssid ?: ""
-        val seen = scanner.networks.filter { it.ssid.isNotEmpty() }
+        val levels = scanner.networks.filter { it.ssid.isNotEmpty() }
             .groupBy { it.ssid }
-            .map { (ssid, list) -> ssid to list.maxOf { it.level } }
-            .sortedWith(compareBy<Pair<String, Int>>({ it.first != connected }, { -it.second }))
-        val labels = seen.map { (ssid, level) ->
-            "$ssid  ($level dBm)" + if (ssid == connected) "  · connected" else ""
-        } + "Type a name…"
+            .mapValues { (_, list) -> list.maxOf { it.level } }
+        // Connected first, then my networks, then the rest by signal; keep chosen ones even if not seen now.
+        val names = (levels.keys + current).distinct().sortedWith(
+            compareBy<String>({ it != connected }, { it !in current }, { -(levels[it] ?: -200) }),
+        )
+        val labels = names.map { ssid ->
+            val lvl = levels[ssid]?.let { "  ($it dBm)" } ?: "  (not seen now)"
+            ssid + lvl + if (ssid == connected) "  · connected" else ""
+        }
+        val checked = BooleanArray(names.size) { names[it] in current }
         AlertDialog.Builder(this)
-            .setTitle("Which network is yours?")
-            .setItems(labels.toTypedArray()) { _, which ->
-                if (which < seen.size) setMySsid(seen[which].first) else typeSsid()
+            .setTitle("Which networks are yours?")
+            .setMultiChoiceItems(labels.toTypedArray(), checked) { _, which, isChecked -> checked[which] = isChecked }
+            .setPositiveButton("Save") { _, _ ->
+                setMySsids(names.filterIndexed { i, _ -> checked[i] }.toSet())
+            }
+            .setNeutralButton("Type a name…") { _, _ ->
+                typeSsid(names.filterIndexed { i, _ -> checked[i] }.toSet())
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    private fun typeSsid() {
-        val input = EditText(this).apply {
-            setText(prefs.mySsid)
-            setHint("Network name (SSID)")
-        }
+    private fun typeSsid(keep: Set<String>) {
+        val input = EditText(this).apply { setHint("Network name (SSID)") }
         val pad = (20 * resources.displayMetrics.density).toInt()
         val box = android.widget.FrameLayout(this).apply {
             setPadding(pad, pad / 2, pad, 0)
             addView(input)
         }
         AlertDialog.Builder(this)
-            .setTitle("My network")
+            .setTitle("Add a network")
             .setView(box)
-            .setPositiveButton("Save") { _, _ -> setMySsid(input.text.toString().trim()) }
+            .setPositiveButton("Add") { _, _ ->
+                val name = input.text.toString().trim()
+                setMySsids(if (name.isEmpty()) keep else keep + name)
+            }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    private fun setMySsid(ssid: String) {
-        prefs.mySsid = ssid
+    private fun setMySsids(ssids: Set<String>) {
+        prefs.mySsids = ssids
         refreshAll()
     }
 
@@ -381,7 +392,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle("How to use")
             .setMessage(
                 "Channels: each hump is one access point. Height = signal strength (dBm), width = channel width. " +
-                    "Your network is the thick amber one (★). The green area is the recommended channel.\n\n" +
+                    "Your networks are the thick amber ones (★). The green area is the recommended channel.\n\n" +
                     "The recommendation adds up how much of the other networks' signal falls on each channel " +
                     "(strong neighbours count much more than weak ones) and picks the quietest one.\n\n" +
                     "Heat map: create a survey with a floor plan picture or a blank grid. Stand somewhere, tap that spot, " +

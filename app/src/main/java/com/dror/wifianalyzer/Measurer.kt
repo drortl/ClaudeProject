@@ -6,15 +6,15 @@ import android.os.Looper
 /**
  * Takes one heat-map reading of the user's network at the current spot.
  *
- * Connected to that network: samples the link RSSI every 0.5 s for 5 s (not limited
+ * Connected to one of the user's networks: samples the link RSSI every 0.5 s for 5 s (not limited
  * by Android's scan throttling, and it is the signal the phone actually uses).
- * Not connected: averages up to 3 scans (up to 20 s).
+ * Not connected: averages up to 3 scans (up to 20 s), taking the strongest of the user's networks.
  */
 class Measurer(private val scanner: WifiScanner) {
 
     data class Result(
         val avg: Double, val min: Int, val max: Int, val samples: Int,
-        val method: String, val bssid: String, val freq: Int,
+        val method: String, val bssid: String, val freq: Int, val ssid: String = "",
     )
 
     private val handler = Handler(Looper.getMainLooper())
@@ -25,15 +25,15 @@ class Measurer(private val scanner: WifiScanner) {
 
     /** onDone(result, errorMessage, notFound) */
     fun measure(
-        ssid: String,
+        ssids: Set<String>,
         onProgress: (String) -> Unit,
         onDone: (Result?, String?, Boolean) -> Unit,
     ) {
         if (running) return
         running = true
         val link = scanner.currentLink()
-        if (link != null && link.ssid == ssid) sampleLink(ssid, onProgress, onDone)
-        else sampleScans(ssid, onProgress, onDone)
+        if (link != null && link.ssid in ssids) sampleLink(link.ssid, onProgress, onDone)
+        else sampleScans(ssids, onProgress, onDone)
     }
 
     fun cancel() {
@@ -70,7 +70,7 @@ class Measurer(private val scanner: WifiScanner) {
                 } else if (samples.isEmpty()) {
                     finish(onDone, null, "Lost the connection to \"$ssid\" while measuring. Try again.", false)
                 } else {
-                    finish(onDone, Result(samples.average(), samples.min(), samples.max(), samples.size, "connected", bssid, freq), null, false)
+                    finish(onDone, Result(samples.average(), samples.min(), samples.max(), samples.size, "connected", bssid, freq, ssid), null, false)
                 }
             }
         }
@@ -78,25 +78,27 @@ class Measurer(private val scanner: WifiScanner) {
         handler.post(step)
     }
 
-    private fun sampleScans(ssid: String, onProgress: (String) -> Unit, onDone: (Result?, String?, Boolean) -> Unit) {
+    private fun sampleScans(ssids: Set<String>, onProgress: (String) -> Unit, onDone: (Result?, String?, Boolean) -> Unit) {
         val wanted = 3
         val samples = ArrayList<Int>()
         var bssid = ""
         var freq = 0
         var scans = 0
+        var ssid = ""
         lateinit var listener: (Boolean) -> Unit
-        val timeout = Runnable { done(ssid, samples, scans, bssid, freq, onDone) }
+        val timeout = Runnable { done(ssids, samples, scans, bssid, freq, ssid, onDone) }
 
         listener = { fresh ->
             if (fresh && running) {
                 scans++
-                scanner.networks.filter { it.ssid == ssid }.maxByOrNull { it.level }?.let {
+                scanner.networks.filter { it.ssid in ssids }.maxByOrNull { it.level }?.let {
                     samples += it.level
                     bssid = it.bssid
                     freq = it.primaryFreq
+                    ssid = it.ssid
                 }
                 onProgress("Scanning… ($scans/$wanted)")
-                if (scans >= wanted) done(ssid, samples, scans, bssid, freq, onDone)
+                if (scans >= wanted) done(ssids, samples, scans, bssid, freq, ssid, onDone)
                 else handler.postDelayed({ if (running) scanner.requestScan() }, 300)
             }
         }
@@ -110,10 +112,11 @@ class Measurer(private val scanner: WifiScanner) {
         if (!scanner.requestScan()) {
             // Throttled: use the system's cached results if they are recent.
             if (System.currentTimeMillis() - scanner.resultsTimeMs < 30_000) {
-                scanner.networks.filter { it.ssid == ssid }.maxByOrNull { it.level }?.let {
+                scanner.networks.filter { it.ssid in ssids }.maxByOrNull { it.level }?.let {
                     samples += it.level
                     bssid = it.bssid
                     freq = it.primaryFreq
+                    ssid = it.ssid
                 }
                 scans++
             }
@@ -122,17 +125,17 @@ class Measurer(private val scanner: WifiScanner) {
     }
 
     private fun done(
-        ssid: String, samples: List<Int>, scans: Int, bssid: String, freq: Int,
+        ssids: Set<String>, samples: List<Int>, scans: Int, bssid: String, freq: Int, ssid: String,
         onDone: (Result?, String?, Boolean) -> Unit,
     ) {
         if (!running) return
         when {
             samples.isNotEmpty() ->
-                finish(onDone, Result(samples.average(), samples.min(), samples.max(), samples.size, "scan", bssid, freq), null, false)
+                finish(onDone, Result(samples.average(), samples.min(), samples.max(), samples.size, "scan", bssid, freq, ssid), null, false)
             scans > 0 -> finish(onDone, null, null, true)
             else -> finish(
                 onDone, null,
-                "Android did not allow a Wi-Fi scan right now. Connect the phone to \"$ssid\" " +
+                "Android did not allow a Wi-Fi scan right now. Connect the phone to one of your networks " +
                     "(then readings are instant), or turn off \"Wi-Fi scan throttling\" in Developer options.",
                 false,
             )

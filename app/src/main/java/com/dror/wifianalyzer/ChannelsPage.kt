@@ -36,7 +36,7 @@ class ChannelsPage(private val act: MainActivity, root: View) {
 
     fun refresh() {
         val nets = act.scanner.networks
-        val my = act.prefs.mySsid
+        val my = act.prefs.mySsids
         val us = act.prefs.usChannels
         val supported = act.scanner.bandSupported(band)
         val advice = ChannelAdvisor.advise(nets, my, band, us)
@@ -54,7 +54,7 @@ class ChannelsPage(private val act: MainActivity, root: View) {
         if (band == Band.GHZ_2_4 || width <= 20) c.label
         else "${c.firstChannel} ($width MHz: ${c.label})"
 
-    private fun build(a: Advice, my: String, supported: Boolean, inBand: Int, us: Boolean): String {
+    private fun build(a: Advice, my: Set<String>, supported: Boolean, inBand: Int, us: Boolean): String {
         if (!supported) {
             return "This phone cannot receive ${band.label}, so it cannot see networks or recommend a channel there."
         }
@@ -64,36 +64,45 @@ class ChannelsPage(private val act: MainActivity, root: View) {
         val w = a.width
 
         if (my.isEmpty()) {
-            sb.append("Choose your network (menu ⋮ → My network) to compare it with the best channel.<br><br>")
+            sb.append("Choose your networks (menu ⋮ → My networks) to compare them with the best channel.<br><br>")
         }
         sb.append("<b>Recommended on ${band.label}: channel ${name(best, w)}</b><br>")
         sb.append("Interference there: ${best.interferenceText()}.<br>")
 
         if (my.isNotEmpty()) {
-            val m = a.mine
-            val cur = a.current
-            if (m == null) {
-                sb.append("<br>\"${e(my)}\" was not seen on ${band.label} from here.")
-                if (band != Band.GHZ_2_4) sb.append(" The advice assumes $w MHz width.")
-                sb.append("<br>")
-            } else {
-                sb.append("<br><b>★ ${e(my)}</b> now: channel ${m.primaryChannel} (${m.widthMhz} MHz), ${m.level} dBm here.<br>")
-                if (cur != null) {
-                    sb.append("Interference on it: ${cur.interferenceText()}.<br>")
-                    val good = cur.sameSpan(best) || cur.interferenceMw <= maxOf(best.interferenceMw * 2.0, 1e-9)
-                    if (good) {
-                        sb.append("✅ Your current channel is already one of the best. No change needed.<br>")
-                    } else {
-                        val widthNote = if (band != Band.GHZ_2_4 && w > 20) " ($w MHz)" else ""
-                        sb.append("➡️ Changing to channel ${best.firstChannel}$widthNote should reduce interference.<br>")
-                    }
+            if (a.mine.isEmpty() && band != Band.GHZ_2_4) {
+                sb.append("<br>None of your networks was seen on ${band.label} from here. The advice assumes $w MHz width.<br>")
+            }
+            for ((m, cur) in a.mine) {
+                sb.append("<br><b>★ ${e(m.ssid)}</b> now: channel ${m.primaryChannel} (${m.widthMhz} MHz), ${m.level} dBm here.<br>")
+                sb.append("Interference on it: ${cur.interferenceText()}.<br>")
+                val good = cur.sameSpan(best) || cur.interferenceMw <= maxOf(best.interferenceMw * 2.0, 1e-9)
+                if (good) {
+                    sb.append("✅ Already on one of the best channels. No change needed.<br>")
+                } else {
+                    val widthNote = if (band != Band.GHZ_2_4 && w > 20) " ($w MHz)" else ""
+                    sb.append("➡️ Changing to channel ${best.firstChannel}$widthNote should reduce interference.<br>")
                 }
                 if (band == Band.GHZ_2_4 && m.widthMhz > 20) {
-                    sb.append("Your router uses ${m.widthMhz} MHz on 2.4 GHz. With neighbours around, 20 MHz usually works better.<br>")
+                    sb.append("It uses ${m.widthMhz} MHz on 2.4 GHz. With neighbours around, 20 MHz usually works better.<br>")
                 }
                 if (band == Band.GHZ_2_4 && m.primaryChannel !in listOf(1, 6, 11)) {
                     sb.append("Channel ${m.primaryChannel} partly overlaps the standard channels 1, 6 and 11, so it gets interference from both sides.<br>")
                 }
+            }
+            // Two of my networks from different routers overlapping each other on this band.
+            val routers = a.mine.map { it.first }.distinctBy { it.lowFreq to it.highFreq }
+            val clashes = a.mine.map { it.first }.let { l ->
+                l.flatMapIndexed { i, x -> l.drop(i + 1).map { y -> x to y } }
+                    .filter { (x, y) -> x.bssid.take(14) != y.bssid.take(14) && x.lowFreq < y.highFreq && y.lowFreq < x.highFreq }
+            }
+            if (routers.size > 1 && clashes.isNotEmpty()) {
+                val (x, y) = clashes.first()
+                sb.append("<br>Note: ${e(x.ssid)} and ${e(y.ssid)} overlap on this band. If they are separate routers (not one router or one mesh), put them on different channels.<br>")
+            }
+            val missing = my.filter { s -> a.mine.none { it.first.ssid == s } }
+            if (missing.isNotEmpty() && a.mine.isNotEmpty()) {
+                sb.append("<br>Not seen on ${band.label}: ${missing.joinToString(", ") { e(it) }}.<br>")
             }
         }
 

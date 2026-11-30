@@ -63,18 +63,17 @@ class HeatmapPage(private val act: MainActivity, root: View) {
 
     /** Called every second while the app is open. */
     fun tick() {
-        val my = act.prefs.mySsid
+        val my = act.prefs.mySsids
         if (my.isEmpty()) {
             live.text = ""
             return
         }
         val link = act.scanner.currentLink()
-        val level: Int? = if (link != null && link.ssid == my) link.rssi
-        else act.scanner.networks.filter { it.ssid == my }.maxByOrNull { it.level }?.level
-        live.text = when {
-            level == null -> "\"$my\" not seen"
-            link != null && link.ssid == my -> "Now: $level dBm"
-            else -> "Now: ~$level dBm (scan)"
+        live.text = if (link != null && link.ssid in my) {
+            "Now: ${link.rssi} dBm"
+        } else {
+            act.scanner.networks.filter { it.ssid in my }.maxByOrNull { it.level }
+                ?.let { "Now: ~${it.level} dBm (scan)" } ?: "Your networks not seen"
         }
     }
 
@@ -97,11 +96,11 @@ class HeatmapPage(private val act: MainActivity, root: View) {
         surveyBtn.isEnabled = !busy
         menuBtn.isEnabled = !busy
         undoBtn.isEnabled = s != null && s.points.isNotEmpty() && !busy
-        measureBtn.isEnabled = s != null && pending != null && !busy && act.prefs.mySsid.isNotEmpty()
+        measureBtn.isEnabled = s != null && pending != null && !busy && act.prefs.mySsids.isNotEmpty()
         if (!busy) {
             hint.text = when {
                 s == null -> ""
-                act.prefs.mySsid.isEmpty() -> "First choose your network: menu ⋮ at the top → My network."
+                act.prefs.mySsids.isEmpty() -> "First choose your networks: menu ⋮ at the top → My networks."
                 pending == null -> "Stand somewhere, tap that spot on the map, then press Measure here. Tap a point for details, long-press to delete it."
                 else -> "Stand still at the marked spot and press Measure here."
             }
@@ -112,15 +111,16 @@ class HeatmapPage(private val act: MainActivity, root: View) {
     private fun measure() {
         val s = survey ?: return
         val p = pending ?: return
-        val my = act.prefs.mySsid
+        val my = act.prefs.mySsids
         if (my.isEmpty()) return
+        val names = my.joinToString(", ") { "\"$it\"" }
         measurer.measure(my, onProgress = { hint.text = it }) { res, err, notFound ->
             updateUi()
             when {
                 res != null -> addPoint(s, p, res)
                 notFound -> AlertDialog.Builder(act)
                     .setTitle("Network not found here")
-                    .setMessage("\"$my\" was not found at this spot. Save it as no signal (-95 dBm)?")
+                    .setMessage("$names: not found at this spot. Save it as no signal (-95 dBm)?")
                     .setPositiveButton("Save as no signal") { _, _ ->
                         addPoint(s, p, Measurer.Result(-95.0, -95, -95, 0, "not found", "", 0))
                     }
@@ -135,13 +135,15 @@ class HeatmapPage(private val act: MainActivity, root: View) {
 
     private fun addPoint(s: Survey, p: PointF, r: Measurer.Result) {
         if (survey !== s) return
-        s.points += SurveyPoint(p.x, p.y, r.avg, r.min, r.max, r.samples, System.currentTimeMillis(), r.method, r.bssid, r.freq)
+        s.points += SurveyPoint(p.x, p.y, r.avg, r.min, r.max, r.samples, System.currentTimeMillis(), r.method, r.bssid, r.freq, r.ssid)
         act.store.save(s)
         pending = null
         heat.pending = null
         heat.setPoints(s.points)
         updateUi()
-        hint.text = "Saved %.0f dBm (%s). Move to the next spot and tap it.".format(r.avg, SignalColors.quality(r.avg))
+        hint.text = "Saved %.0f dBm (%s)%s. Move to the next spot and tap it.".format(
+            r.avg, SignalColors.quality(r.avg), if (r.ssid.isNotEmpty()) " from ${r.ssid}" else "",
+        )
     }
 
     private fun undo() {
@@ -166,6 +168,7 @@ class HeatmapPage(private val act: MainActivity, root: View) {
                     else -> "Network not found at this spot\n"
                 },
             )
+            if (pt.ssid.isNotEmpty()) append("Network: ${pt.ssid}\n")
             if (pt.bssid.isNotEmpty()) append("Access point: ${pt.bssid}\n")
             if (pt.freq > 0) {
                 val b = WifiMath.bandOf(pt.freq)
@@ -304,7 +307,7 @@ class HeatmapPage(private val act: MainActivity, root: View) {
             .setPositiveButton("Create") { _, _ ->
                 val gw = w.text.toString().replace(',', '.').toFloatOrNull()?.coerceIn(1f, 200f) ?: 10f
                 val gh = h.text.toString().replace(',', '.').toFloatOrNull()?.coerceIn(1f, 200f) ?: 12f
-                val s = Survey(UUID.randomUUID().toString(), name, System.currentTimeMillis(), act.prefs.mySsid, null, gw, gh)
+                val s = Survey(UUID.randomUUID().toString(), name, System.currentTimeMillis(), act.prefs.mySsids.joinToString(", "), null, gw, gh)
                 act.store.save(s)
                 load(s)
             }
@@ -326,7 +329,7 @@ class HeatmapPage(private val act: MainActivity, root: View) {
                     Toast.makeText(act, "Could not open that image", Toast.LENGTH_LONG).show()
                     updateUi()
                 } else {
-                    val s = Survey(id, name, System.currentTimeMillis(), act.prefs.mySsid, file.name, 10f, 12f)
+                    val s = Survey(id, name, System.currentTimeMillis(), act.prefs.mySsids.joinToString(", "), file.name, 10f, 12f)
                     act.store.save(s)
                     load(s)
                 }

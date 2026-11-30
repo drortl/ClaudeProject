@@ -5,8 +5,9 @@ recommends the best channel for **your** network, and builds a heat map of the
 signal around your flat.
 
 ## Features
+- **My networks:** pick one or more of your SSIDs (menu → My networks). All of them are highlighted, left out of the interference count, and get their own channel advice; the heat map records the strongest of them at each spot.
 - **Channels:** one hump per access point; height = signal (dBm), width = channel width
-  (20/40/80/160/320 MHz). Your network is the thick amber one (★). The green zone is the
+  (20/40/80/160/320 MHz). Your networks are the thick amber ones (★). The green zone is the
   recommended channel.
 - **Recommendation:** for each allowed channel (or 40/80/160 MHz block, matching your router's
   width) the app adds up how much of the other networks' signal falls on it, in linear power,

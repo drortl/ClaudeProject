@@ -38,7 +38,7 @@ class NetworksPage(private val act: MainActivity, root: View) {
     fun refresh() {
         val f = filter
         val items = act.scanner.networks.filter { f == null || it.band == f }
-        adapter.submit(items, act.prefs.mySsid)
+        adapter.submit(items, act.prefs.mySsids)
         empty.isVisible = items.isEmpty()
     }
 
@@ -51,12 +51,12 @@ class NetworksPage(private val act: MainActivity, root: View) {
 
     private class NetAdapter : RecyclerView.Adapter<Holder>() {
         private var items: List<WifiNet> = emptyList()
-        private var my = ""
+        private var my: Set<String> = emptySet()
 
         @SuppressLint("NotifyDataSetChanged")
-        fun submit(newItems: List<WifiNet>, mySsid: String) {
+        fun submit(newItems: List<WifiNet>, mySsids: Set<String>) {
             items = newItems
-            my = mySsid
+            my = mySsids
             notifyDataSetChanged()
         }
 
@@ -67,7 +67,7 @@ class NetworksPage(private val act: MainActivity, root: View) {
 
         override fun onBindViewHolder(h: Holder, position: Int) {
             val n = items[position]
-            val mine = my.isNotEmpty() && n.ssid == my
+            val mine = n.ssid.isNotEmpty() && n.ssid in my
             h.name.text = if (mine) "★ ${n.displayName}" else n.displayName
             h.name.setTypeface(null, if (mine) Typeface.BOLD else Typeface.NORMAL)
             val parts = mutableListOf("Ch ${n.primaryChannel}", n.band.label, "${n.widthMhz} MHz", n.security)

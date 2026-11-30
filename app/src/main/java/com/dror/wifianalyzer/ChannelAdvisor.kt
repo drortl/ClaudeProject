@@ -27,10 +27,9 @@ data class Candidate(
 data class Advice(
     val band: Band,
     val width: Int,
-    /** Strongest access point of the user's own SSID on this band, if seen. */
-    val mine: WifiNet?,
+    /** Strongest access point of each of the user's SSIDs seen on this band, with its current channel score. */
+    val mine: List<Pair<WifiNet, Candidate>>,
     val ranked: List<Candidate>,
-    val current: Candidate?,
 ) {
     val best: Candidate? get() = ranked.firstOrNull()
     val bestNonDfs: Candidate? get() = ranked.firstOrNull { !it.dfs }
@@ -43,16 +42,18 @@ data class Advice(
  */
 object ChannelAdvisor {
 
-    fun advise(all: List<WifiNet>, mySsid: String, band: Band, us: Boolean): Advice {
+    fun advise(all: List<WifiNet>, mySsids: Set<String>, band: Band, us: Boolean): Advice {
         val inBand = all.filter { it.band == band }
-        val mineList = if (mySsid.isEmpty()) emptyList() else inBand.filter { it.ssid == mySsid }
-        val others = if (mySsid.isEmpty()) inBand else inBand.filter { it.ssid != mySsid }
-        val mine = mineList.maxByOrNull { it.level }
+        val mineList = inBand.filter { it.ssid in mySsids }
+        val others = inBand.filter { it.ssid !in mySsids }
+        // Strongest access point of each of my SSIDs.
+        val mine = mineList.groupBy { it.ssid }.values.map { l -> l.maxBy { it.level } }.sortedByDescending { it.level }
+        val maxWidth = mine.maxOfOrNull { it.widthMhz }
 
         val width = when (band) {
             Band.GHZ_2_4 -> 20
-            Band.GHZ_5 -> mine?.widthMhz?.coerceAtMost(160) ?: 80
-            Band.GHZ_6 -> mine?.widthMhz ?: 160
+            Band.GHZ_5 -> maxWidth?.coerceAtMost(160) ?: 80
+            Band.GHZ_6 -> maxWidth ?: 160
         }
 
         val ranked = blocks(band, width, us).map { r ->
@@ -62,7 +63,7 @@ object ChannelAdvisor {
             score(label, r.first, r.last, r.first, low, high, band, others)
         }.sortedWith(compareBy<Candidate>({ it.interferenceMw }, { it.networks }))
 
-        val current = mine?.let { m ->
+        val current = mine.map { m ->
             val first = WifiMath.channelOf(m.lowFreq + 10)
             val last = WifiMath.channelOf(m.highFreq - 10)
             val label = when {
@@ -70,9 +71,9 @@ object ChannelAdvisor {
                 first == last -> "$first"
                 else -> "$first–$last"
             }
-            score(label, first, last, m.primaryChannel, m.lowFreq, m.highFreq, band, others)
+            m to score(label, first, last, m.primaryChannel, m.lowFreq, m.highFreq, band, others)
         }
-        return Advice(band, width, mine, ranked, current)
+        return Advice(band, width, current, ranked)
     }
 
     private fun score(

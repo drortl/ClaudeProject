@@ -15,9 +15,14 @@ import java.io.File
 class Prefs(ctx: Context) {
     private val sp = ctx.getSharedPreferences("wifi_analyzer", Context.MODE_PRIVATE)
 
-    var mySsid: String
-        get() = sp.getString("my_ssid", "") ?: ""
-        set(v) = sp.edit().putString("my_ssid", v).apply()
+    /** The user's own networks (several SSIDs allowed). Falls back to the old single-SSID setting. */
+    var mySsids: Set<String>
+        get() {
+            sp.getStringSet("my_ssids", null)?.let { return it.toSet() }
+            val old = sp.getString("my_ssid", "") ?: ""
+            return if (old.isEmpty()) emptySet() else setOf(old)
+        }
+        set(v) = sp.edit().putStringSet("my_ssids", v.toSet()).apply()
 
     var usChannels: Boolean
         get() = sp.getBoolean("us_channels", false)
@@ -49,17 +54,20 @@ data class SurveyPoint(
     val x: Float, val y: Float,
     val avg: Double, val min: Int, val max: Int, val samples: Int,
     val time: Long, val method: String, val bssid: String, val freq: Int,
+    val ssid: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("x", x.toDouble()).put("y", y.toDouble())
         .put("avg", avg).put("min", min).put("max", max).put("samples", samples)
         .put("time", time).put("method", method).put("bssid", bssid).put("freq", freq)
+        .put("ssid", ssid)
 
     companion object {
         fun fromJson(o: JSONObject) = SurveyPoint(
             o.getDouble("x").toFloat(), o.getDouble("y").toFloat(),
             o.getDouble("avg"), o.optInt("min"), o.optInt("max"), o.optInt("samples"),
             o.optLong("time"), o.optString("method"), o.optString("bssid"), o.optInt("freq"),
+            o.optString("ssid"),
         )
     }
 }

@@ -40,7 +40,7 @@ class ChannelGraphView @JvmOverloads constructor(ctx: Context, attrs: AttributeS
 
     private var band = Band.GHZ_2_4
     private var nets: List<WifiNet> = emptyList()
-    private var mySsid = ""
+    private var mySsids: Set<String> = emptySet()
     private var best: Candidate? = null
     private var us = false
     private var emptyText = ""
@@ -72,11 +72,11 @@ class ChannelGraphView @JvmOverloads constructor(ctx: Context, attrs: AttributeS
     }
     private val path = Path()
 
-    fun setData(band: Band, nets: List<WifiNet>, mySsid: String, best: Candidate?, us: Boolean, emptyText: String) {
+    fun setData(band: Band, nets: List<WifiNet>, mySsids: Set<String>, best: Candidate?, us: Boolean, emptyText: String) {
         val layoutChanged = band != this.band || us != this.us
         this.band = band
         this.nets = nets.filter { it.band == band }
-        this.mySsid = mySsid
+        this.mySsids = mySsids
         this.best = best
         this.us = us
         this.emptyText = emptyText
@@ -173,7 +173,7 @@ class ChannelGraphView @JvmOverloads constructor(ctx: Context, attrs: AttributeS
             return
         }
 
-        fun isMine(n: WifiNet) = mySsid.isNotEmpty() && n.ssid == mySsid
+        fun isMine(n: WifiNet) = n.ssid.isNotEmpty() && n.ssid in mySsids
         // Weak first, strong on top, own network last (always visible).
         val order = nets.sortedWith(compareBy<WifiNet>({ isMine(it) }, { it.level }))
         for (n in order) {
