@@ -3,6 +3,5 @@ build/
 local.properties
 .idea/
 *.iml
-app/libs/*.aar
 captures/
 .DS_Store

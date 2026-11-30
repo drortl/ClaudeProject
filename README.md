@@ -1,38 +1,53 @@
-# Sensor Receiver
+# Wi-Fi Analyzer
 
-Android app that reads **heart rate, speed and cadence** from sensors over both **ANT+** and **Bluetooth LE**, shows them live and logs them to CSV.
-
-Tested sensor targets: Garmin HRM 600 (HR), Magene speed and cadence sensors (dual ANT+/BLE).
+Android app that shows the Wi-Fi channels around you on a graph (2.4, 5 and 6 GHz),
+recommends the best channel for **your** network, and builds a heat map of the
+signal around your flat.
 
 ## Features
-- Bluetooth LE: scans for standard Heart Rate (0x180D) and Cycling Speed & Cadence (0x1816) sensors, connects to any number at once, and reconnects automatically (also on next app start).
-- ANT+: Heart Rate, Bike Speed, Bike Cadence (and combined speed+cadence) through Garmin's ANT+ Plugins service. Each button opens the plugin's own sensor picker.
-- Big live display of HR / speed / cadence with the source (ANT+ or BT and sensor name), plus distance.
-- Recording runs as a foreground service (keeps going with the screen off) and writes one row per second:
-  `time, elapsed_s, heart_rate_bpm, speed_kmh, cadence_rpm, distance_m, hr_source, speed_source, cadence_source`
-- Logs are saved in `Android/data/com.dror.sensorrx/files/logs/` and can be shared from the app.
-- GPS speed runs alongside the sensors: the speed tile uses the wheel sensor when it is sending and switches to GPS automatically when it is not (distance too). The log has both speeds plus position.
-- Adjustable wheel circumference (default 2105 mm).
+- **Channels:** one hump per access point; height = signal (dBm), width = channel width
+  (20/40/80/160/320 MHz). Your network is the thick amber one (★). The green zone is the
+  recommended channel.
+- **Recommendation:** for each allowed channel (or 40/80/160 MHz block, matching your router's
+  width) the app adds up how much of the other networks' signal falls on it, in linear power,
+  so one strong neighbour counts more than several faint ones. Your own SSID (all bands, mesh
+  nodes) is left out. 2.4 GHz: only 1, 6, 11; partly overlapping neighbours count double.
+  5 GHz: DFS channels (52–144) are marked and the best non-DFS choice is shown too.
+- **Networks:** list of all access points with channel, band, width, security, Wi-Fi standard, BSSID, dBm.
+- **Heat map:** create a survey with a floor plan picture (EXIF rotation handled) or a blank
+  grid sized in meters. Stand somewhere, tap that spot, press *Measure here*.
+  - Connected to your network: averages the link RSSI for 5 s (10 samples), not limited by scan throttling.
+  - Not connected: averages up to 3 scans. If your network isn't found you can save the spot as "no signal" (-95 dBm).
+  - Inverse-distance interpolation, green (strong) to red (weak); areas far from any point fade out.
+  - Tap a point for details, long-press to delete, Undo, several surveys saved (compare before/after a change).
+- Region: by default 5 GHz 36–64 / 100–140 and 6 GHz 1–93 (5925–6425 MHz) as used in Israel/Europe.
+  Menu → *US channels* adds 5 GHz 144–165 and the full 6 GHz band.
+
+## Android limits
+- Needs **precise Location** (and *Nearby Wi-Fi devices* on Android 13+), and Location must be on.
+- Android allows apps **4 scans per 2 minutes**. For live updates: Developer options →
+  turn off **Wi-Fi scan throttling** (menu → *Scan throttling settings*). With throttling on the
+  app scans every 30 s; without it every 6 s.
+- 6 GHz needs a Wi-Fi 6E/7 phone on Android 11+.
 
 ## Build
-**GitHub:** push this folder to a repo. The workflow in `.github/workflows/build-apk.yml` builds on every push; download the APK from the run's *Artifacts* (`SensorReceiver-apk`). You can also start it by hand from the Actions tab (*Run workflow*).
+GitHub Actions (`.github/workflows/build-apk.yml`) on every push to `wifi-analyzer`:
+build → emulator smoke test (Android 14 and 8.0) → release **wifi-analyzer-latest** with
+`WifiAnalyzer.apk`, also copied to the `apk-builds` branch.
 
-**Android Studio:** open the folder and run. The ANT+ library (`antpluginlib_3-9-0.aar`) is downloaded automatically into `app/libs/` on the first build from the official [ANT-Android-SDKs](https://github.com/ant-wireless/ANT-Android-SDKs) repo.
-
-## On the phone
-1. Install the APK (allow "install unknown apps").
-2. For ANT+, the phone also needs **ANT Radio Service** and **ANT+ Plugins Service** from the Play Store. The app offers to open the store if they're missing.
-3. Allow the Bluetooth ("Nearby devices") and notification permissions.
-4. Wake the sensors (spin the wheel / crank, wear the strap), then connect.
-
-Use each sensor on **one** link at a time: a sensor connected over Bluetooth often stops broadcasting ANT+ to a second receiver, and vice versa, depending on the model.
+Signed with the fixed key in `app/wifianalyzer.keystore`, so new builds install over old ones.
 
 ## Code map
 | File | What it does |
 |---|---|
-| `SensorHub.kt` | Shared latest values, distance, connection status |
-| `BleSensorManager.kt` | BLE scan / connect / notifications / parsing |
-| `CscCalculator.kt` | Wheel & crank counters → speed, distance, cadence |
-| `AntSensorManager.kt` | ANT+ access through the Garmin plugin library |
-| `RecordingService.kt` | Foreground service writing the CSV |
-| `MainActivity.kt` | UI and permissions |
+| `WifiScanner.kt` | Periodic scans, results, connected-link RSSI, throttling/6 GHz support checks |
+| `WifiNet.kt` | Scan result model, channel/frequency math, signal colors |
+| `ChannelAdvisor.kt` | Channel blocks per band/width and interference scoring |
+| `ChannelGraphView.kt` | Channel graph and dBm axis |
+| `ChannelsPage.kt` | Band selector, graph, recommendation text |
+| `NetworksPage.kt` | Access point list |
+| `HeatmapView.kt` | Floor plan/grid, points, interpolated heat layer, legend |
+| `HeatmapPage.kt` | Surveys: create, open, measure, undo, delete |
+| `Measurer.kt` | One heat-map reading (link sampling or scans) |
+| `Storage.kt` | Settings, survey JSON files, floor plan import |
+| `MainActivity.kt` | Tabs, permissions, banners, network picker, menu |

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/action_ssid" android:title="My network…" />
+    <item android:id="@+id/action_scan" android:title="Scan now" />
+    <item android:id="@+id/action_us" android:checkable="true" android:title="US channels (5 GHz 144–165, full 6 GHz)" />
+    <item android:id="@+id/action_throttle" android:title="Scan throttling settings" />
+    <item android:id="@+id/action_help" android:title="Help" />
+</menu>
